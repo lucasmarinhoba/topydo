@@ -79,7 +79,7 @@ Por padrão, cada coluna aplica 3 filtros internos sobre a lista bruta:
 
 ---
 
-## 🚀 5. A Nova Funcionalidade (`topydo stats`) e Arquitetura
+## 🚀 5. A Nova Funcionalidade (`topydo stats`) e Visão Geral do Código
 
 ### Saída Padronizada do Comando
 ```text
@@ -95,17 +95,74 @@ Tasks by project:
   +Trabalho: 1
 ```
 
-### Design Modular (seguindo o `CONTRIBUTING.md`)
-* **[`topydo/commands/StatsCommand.py`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/commands/StatsCommand.py):**
-  * `_is_overdue` e `_count_projects`: funções auxiliares curtas e de responsabilidade única.
-  * `calculate_stats(p_todolist, p_reference_date=None)`: lógica pura e determinística (aceita data de referência para testes sem depender do relógio).
-  * `format_stats(p_stats, p_lang='en')`: apresentação desacoplada com dicionário `LABELS` (inglês e português com fallback).
-  * `StatsCommand(Command)`: classe de comando seguindo a interface base do `topydo`.
-* **Integração:** Registrado em [`SUBCOMMAND_MAP`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/Commands.py#L47) e marcado em [`READ_ONLY_COMMANDS`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/ui/CLIApplicationBase.py#L30) (não altera arquivos nem cria backups).
+### Arquivos Criados e Modificados (Apenas 4 arquivos)
+| Arquivo | O que foi feito |
+| :--- | :--- |
+| [`StatsCommand.py`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/commands/StatsCommand.py) | **(Novo)** Lógica de cálculo, formatação de texto e classe do comando `stats`. |
+| [`Commands.py`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/Commands.py#L47) | **(Editado)** Registra `'stats': 'StatsCommand'` no roteador `SUBCOMMAND_MAP`. |
+| [`CLIApplicationBase.py`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/ui/CLIApplicationBase.py#L30-L49) | **(Editado)** Marca `stats` como somente leitura e adiciona no `help`. |
+| [`test_stats_command.py`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/test/test_stats_command.py) | **(Novo)** 8 testes unitários (sem alterar nenhum teste original). |
+
+> 💡 **Destaque:** **Não criamos nenhuma tag nova** — reutilizamos as APIs e marcações nativas que o `topydo` já possui.
 
 ---
 
-## 🧪 6. Qualidade e Testes Automatizados (`pytest`)
+## 🧠 6. Código: [`StatsCommand.py`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/commands/StatsCommand.py) (Parte 1 — Constantes e Cálculo)
+
+Seguindo o `CONTRIBUTING.md`, separamos o código em **funções curtas e puras** (uma responsabilidade cada):
+
+1. **`DEFAULT_LANG` e `LABELS` (linhas 26–51):**
+   * **O que faz:** Centraliza os textos da saída e da ajuda em um dicionário (`'en'` padrão e `'pt'`), facilitando tradução sem mexer na lógica.
+2. **`_is_overdue(p_todo, p_reference_date)` (linhas 54–60):**
+   * **O que faz:** Verifica se uma tarefa **pendente** está atrasada (`due < p_reference_date`).
+   * **O que usa:** `p_todo.is_completed()` (ignora concluídas) e `p_todo.due_date()` (que já trata datas inválidas retornando `None` sem dar erro). Recebe `p_reference_date` para os testes não dependerem do relógio do sistema.
+3. **`_count_projects(p_todos)` (linhas 63–70):**
+   * **O que faz:** Conta quantas tarefas cada projeto (`+projeto`) possui e ordena de A–Z ignorando maiúsculas/minúsculas.
+   * **O que usa:** `collections.Counter` e `todo.projects()` (retorna um `set`, evitando contar o mesmo projeto duas vezes na mesma tarefa).
+4. **`calculate_stats(p_todolist, p_reference_date=None)` (linhas 73–93):**
+   * **O que faz:** Função central de cálculo. Percorre as tarefas e devolve um dicionário com `total`, `completed`, `pending`, `overdue` e `projects`.
+   * **O que usa:** `p_todolist.todos()`, `todo.is_completed()`, `_is_overdue()` e `_count_projects()`.
+
+> 🗣️ **O que falar:** *"Separamos o cálculo da impressão na tela. Cada função faz uma coisa só: `_is_overdue` vê prazo vencido sem quebrar com datas erradas, `_count_projects` agrupa os projetos, e `calculate_stats` junta tudo num dicionário."*
+
+---
+
+## 🧩 7. Código: [`StatsCommand.py`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/commands/StatsCommand.py) (Parte 2 — Formatação e Classe `StatsCommand`)
+
+5. **`format_stats(p_stats, p_lang=DEFAULT_LANG)` (linhas 96–117):**
+   * **O que faz:** Transforma o dicionário numérico em uma lista de linhas prontas para exibir no terminal.
+   * **O que usa:** `LABELS.get(p_lang, LABELS['en'])` (se vier um idioma desconhecido, faz *fallback* seguro para inglês) e só monta a seção `Tasks by project:` se houver projetos.
+
+6. **Classe `StatsCommand(Command)` (linhas 120–147):**
+   * **O que usa:** Herda da classe base [`Command`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/lib/Command.py#L26) do `topydo` (que já traz `self.todolist`, `self.args`, `self.out` e `self.error`).
+   * **`__init__(...)`:** Recebe argumentos, a `TodoList` em memória e as funções de saída (`p_out`, `p_err`, `p_prompt`) e repassa para `super().__init__(...)`.
+   * **`execute()`:** Chama `super().execute()` (que já intercepta `stats help` automaticamente), chama `calculate_stats(self.todolist)` e envia cada linha de `format_stats(...)` usando **`self.out(line)` um por um** *(necessário porque a CLI espera objetos `TopydoString` se receber uma lista inteira)*.
+   * **`usage()` e `help()`:** Retornam a sinopse e a descrição do comando a partir de `LABELS`.
+
+> 🗣️ **O que falar:** *"A classe `StatsCommand` só faz a ponte com o usuário: chama o cálculo, pega o texto formatado e manda linha por linha para a saída, funcionando igual na CLI e nas colunas."*
+
+---
+
+## 🔌 8. Código: Integração no `topydo` e Contagem de Concluídas
+
+### Como o comando é encontrado e protegido
+* **[`topydo/Commands.py`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/Commands.py#L47) (`SUBCOMMAND_MAP`):** Adicionamos `'stats': 'StatsCommand'`. A função `get_subcommand()` importa o módulo dinamicamente — com essa única linha, `stats` funciona na **CLI**, no **Prompt** e no **Modo Colunas**.
+* **[`topydo/ui/CLIApplicationBase.py`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/topydo/ui/CLIApplicationBase.py#L30-L49):**
+  * Adicionado `'stats'` em **`READ_ONLY_COMMANDS`**: como `Command.name()` retorna `'stats'`, o `_backup()` entende que é só leitura e **não cria arquivos de backup** desnecessários.
+  * Adicionado `* stats` em **`GENERIC_HELP`**: lista o comando no `topydo help`.
+
+### Como contamos as tarefas concluídas (sem criar nenhuma tag nova)
+```text
+Prefixo "x " no todo.txt  ──▶  TodoParser.parse_line()  ──▶  todo.is_completed() == True  ──▶  calculate_stats()
+```
+* **Reuso 100% nativo:** No padrão *todo.txt*, concluídas começam com `x `. O parser e `todo.is_completed()` já existem no `topydo` — apenas somamos em `calculate_stats` (`pending = total - completed`).
+* **E a flag `-a`?** Já existe no `topydo`: evita que o `ArchiveCommand` mova as concluídas para `done.txt`, mantendo-as no `todo.txt` para o `stats` contar.
+
+> 🗣️ **O que falar:** *"Não inventamos nenhuma tag nova. O próprio topydo já lê o prefixo `x ` pelo `TodoParser` e expõe `is_completed()`. Nós só conectamos isso ao `calculate_stats` e plugamos o comando no roteador."*
+
+---
+
+## 🧪 9. Qualidade e Testes Automatizados (`pytest`)
 
 * **Zero Regressão na Linha de Base:** Todos os **825 testes originais** do repositório permanecem passando no ambiente Linux/WSL.
 * **Nova Suíte em [`test/test_stats_command.py`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/test/test_stats_command.py) (8/8 aprovados):**
@@ -120,7 +177,7 @@ Tasks by project:
 
 ---
 
-## 🖥️ 7. Preparação da Demo ao Vivo (Modo Colunas no WSL)
+## 🖥️ 10. Preparação da Demo ao Vivo (Modo Colunas no WSL)
 
 O modo colunas usa `urwid` (POSIX/ANSI), executado via **WSL 2 (Ubuntu)**:
 
@@ -144,7 +201,7 @@ python -m topydo.ui.UILoader -a -t meus_teste_topydo/todo.txt columns
 
 ---
 
-## 🎬 8. Demo — Ato 1: Visão Inicial e Primeiro `stats`
+## 🎬 11. Demo — Ato 1: Visão Inicial e Primeiro `stats`
 
 O arquivo limpo [`meus_teste_topydo/todo.txt`](file:///c:/Users/lucas/OneDrive/Documentos/GitHub/topydo/meus_teste_topydo/todo.txt) começa com **6 tarefas**:
 * Coluna **"All tasks"**: exibe **4 tarefas visíveis**.
@@ -175,7 +232,7 @@ Tasks by project:
 
 ---
 
-## 🎬 9. Demo — Ato 2: Adicionando Tarefa Atrasada (+Novo Projeto)
+## 🎬 12. Demo — Ato 2: Adicionando Tarefa Atrasada (+Novo Projeto)
 
 ### No rodapé das colunas, pressione `:` e execute:
 ```text
@@ -205,7 +262,7 @@ Tasks by project:
 
 ---
 
-## 🎬 10. Demo — Ato 3: Alterando Prioridades e Navegando
+## 🎬 13. Demo — Ato 3: Alterando Prioridades e Navegando
 
 Além de consultar estatísticas, todos os comandos do `topydo` funcionam no rodapé do modo colunas e refletem na hora:
 
@@ -218,7 +275,7 @@ topydo> pri 4 A
 
 ---
 
-## 🎬 11. Demo — Ato 4: Concluindo Todas as Tarefas Visíveis
+## 🎬 14. Demo — Ato 4: Concluindo Todas as Tarefas Visíveis
 
 Agora vamos limpar todas as tarefas visíveis na tela!
 
@@ -236,7 +293,7 @@ Agora vamos limpar todas as tarefas visíveis na tela!
 
 ---
 
-## 🕵️ 12. Demo — Ato 5 (Gran Finale): O Mistério da Tarefa Oculta (`h:1`)
+## 🕵️ 15. Demo — Ato 5 (Gran Finale): O Mistério da Tarefa Oculta (`h:1`)
 
 Com a tela aparentemente vazia, pressione **`:`** e execute:
 ```text
@@ -270,7 +327,7 @@ Todo List Statistics:
 
 ---
 
-## 🤖 13. Desafios Superados e Experiência com IA
+## 🤖 16. Desafios Superados e Experiência com IA
 
 ### Principais Desafios Técnicos Descobertos e Resolvidos
 1. **Integração com `TopydoString` na CLI:** O `output()` esperava objetos `TopydoString` quando recebia listas; corrigimos iterando linha por linha no `StatsCommand.py`.
@@ -283,7 +340,7 @@ Todo List Statistics:
 
 ---
 
-## 🏁 14. Conclusão
+## 🏁 17. Conclusão
 
 * ✅ Subcomando **`topydo stats`** entregue seguindo os padrões e estilo do projeto original.
 * ✅ Arquitetura testável com cálculo desacoplado da formatação e suporte multilíngue (`en`/`pt`).
